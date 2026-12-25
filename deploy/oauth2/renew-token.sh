@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Renews the OAuth2 refresh token in oauth/token.txt.
 #
 # A provider with a sign-in frequency policy (for example 30 days) rejects
@@ -14,7 +14,8 @@
 #
 # The server needs no restart: mbsync runs pass_cmd on every connection and
 # so reads the new file on the next sync.
-set -eu
+# pipefail: a failed sign-in must stop the script, not only end the pipe.
+set -euo pipefail
 cd "$(dirname "$0")"
 
 REMOTE_HOST=""
@@ -40,13 +41,17 @@ python3 -u oauth/mutt_oauth2.py oauth/token.txt --authorize --authflow devicecod
 	awk 'length($0) > 200 && $0 !~ / / { next } { print }'
 echo
 
-# Confirms the new refresh token works without printing the access token.
+# Confirms the helper can read the new token file, without printing the token.
 python3 oauth/mutt_oauth2.py oauth/token.txt >/dev/null
 echo "Token renewed."
 
 if [ -n "$REMOTE_HOST" ]; then
-	scp -q oauth/token.txt "$REMOTE_HOST:$REMOTE_DIR/oauth/token.txt"
-	ssh "$REMOTE_HOST" "chmod 600 '$REMOTE_DIR/oauth/token.txt'"
+	# Through ssh rather than scp: scp speaks SFTP, and a host that confines
+	# SFTP to a subtree (many NAS systems do) cannot see REMOTE_DIR.
+	# Overwritten in place, so the file keeps the owner and mode the
+	# container needs even when REMOTE_HOST logs in as root.
+	ssh "$REMOTE_HOST" "umask 077 && cat > '$REMOTE_DIR/oauth/token.txt'" \
+		< oauth/token.txt
 	echo "Copied to $REMOTE_HOST:$REMOTE_DIR/oauth/token.txt"
 fi
 
